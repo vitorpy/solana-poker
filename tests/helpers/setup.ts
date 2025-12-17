@@ -617,6 +617,95 @@ export async function setupCompleteGame(
 }
 
 /**
+ * Set up a game that has completed the shuffling phase and is ready for betting
+ * This includes: initialization, joining, generate, shuffle, and lock phases
+ */
+export async function setupGameReadyForBetting(
+  playerCount: number = 2,
+  smallBlind: bigint = getTokenAmount(10),
+  minBuyIn: bigint = getTokenAmount(100),
+  buyInAmount: bigint = getTokenAmount(1000)
+): Promise<{
+  authority: Keypair;
+  tokenMint: Keypair;
+  gameAccounts: GameAccounts;
+  players: PlayerData[];
+  workDeck: any[];
+  playerPrivateKeys: string[];
+  startingPlayerIndex: number;
+}> {
+  // Import action functions dynamically to avoid circular dependency
+  const {
+    generateShuffleVector,
+    mapDeckWithParts,
+    shuffleDeck,
+    lockCards,
+  } = await import('./actions');
+  const { generateWorkDeck, generateRandomArray } = await import('./crypto');
+
+  // Basic setup
+  const { authority, tokenMint, gameAccounts, players } = await setupCompleteGame(
+    playerCount,
+    smallBlind,
+    minBuyIn,
+    buyInAmount
+  );
+
+  // Generate player private keys
+  const playerPrivateKeys = Array.from({ length: playerCount }, () =>
+    generateRandomArray()[0]
+  );
+
+  const dealerIndex = 0;
+  const startingPlayerIndex = (dealerIndex + 3) % playerCount;
+
+  // Build accumulator from player shuffle vectors
+  let accumulator = new Array(DECK_SIZE).fill('0x0');
+  for (let i = 0; i < playerCount; i++) {
+    const playerIndex = (startingPlayerIndex + i) % playerCount;
+    const player = players[playerIndex];
+    await generateShuffleVector(player, gameAccounts);
+    for (let j = 0; j < DECK_SIZE; j++) {
+      const current = BigInt(accumulator[j]);
+      const addition = BigInt(player.shuffleVector[j]);
+      accumulator[j] = '0x' + ((current + addition) % (2n ** 256n)).toString(16);
+    }
+  }
+
+  // Generate and map work deck
+  let workDeck = generateWorkDeck(accumulator);
+  const firstPlayerIndex = startingPlayerIndex;
+  await mapDeckWithParts(players[firstPlayerIndex], gameAccounts, workDeck);
+
+  // Shuffle deck
+  for (let i = 0; i < playerCount; i++) {
+    const playerIndex = (startingPlayerIndex + i) % playerCount;
+    workDeck = await shuffleDeck(
+      players[playerIndex],
+      gameAccounts,
+      workDeck,
+      playerPrivateKeys[playerIndex]
+    );
+  }
+
+  // Lock cards
+  for (let i = 0; i < playerCount; i++) {
+    const playerIndex = (startingPlayerIndex + i) % playerCount;
+    workDeck = await lockCards(players[playerIndex], gameAccounts, workDeck);
+  }
+
+  return {
+    authority,
+    tokenMint,
+    gameAccounts,
+    players,
+    workDeck,
+    playerPrivateKeys,
+    startingPlayerIndex,
+  };
+}
+
+/**
  * Fetch and deserialize game config account
  */
 export async function fetchGameConfig(gameConfig: PublicKey): Promise<{

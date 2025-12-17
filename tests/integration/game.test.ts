@@ -14,6 +14,7 @@ import {
 } from '../helpers/validator';
 import {
   setupCompleteGame,
+  setupGameReadyForBetting,
   initializeGame,
   createPlayer,
   joinGame,
@@ -469,14 +470,19 @@ describe('Texas Hold\'em - Early Fold', () => {
   let tokenMint: Keypair;
   let gameAccounts: GameAccounts;
   let players: PlayerData[];
+  let startingPlayerIndex: number;
 
   beforeAll(async () => {
-    // Reuse validator from previous tests
+    await startValidator();
+  }, 60000);
+
+  afterAll(async () => {
+    await stopValidator();
   }, 10000);
 
   it('should end game early when all but one player folds', async () => {
-    // Setup a new game
-    const setup = await setupCompleteGame(
+    // Setup game with full shuffling phase completed
+    const setup = await setupGameReadyForBetting(
       2,
       getTokenAmount(10),
       getTokenAmount(100),
@@ -487,22 +493,30 @@ describe('Texas Hold\'em - Early Fold', () => {
     tokenMint = setup.tokenMint;
     gameAccounts = setup.gameAccounts;
     players = setup.players;
+    startingPlayerIndex = setup.startingPlayerIndex;
 
-    // Go through shuffling phase (simplified)
-    // ...
+    // Verify game is in Drawing phase (ready for blinds)
+    let state = await fetchGameState(gameAccounts.gameState);
+    expect(state.gamePhase).toBe(GamePhase.Drawing);
 
-    // Place blinds
+    // Place blinds (dealer is index 0)
+    // Small blind: player at (dealer + 1) % players
+    // Big blind: player at (dealer + 2) % players = (0 + 2) % 2 = 0
+    // With 2 players: SB = player 1, BB = player 0
     await placeBlind(players[1], gameAccounts, getTokenAmount(10));
     await placeBlind(players[0], gameAccounts, getTokenAmount(20));
 
-    // Draw cards (simplified)
-    // ...
+    // Draw hole cards for both players
+    const playerCards = await drawAndRevealCards(players, gameAccounts, startingPlayerIndex);
+    expect(playerCards[0].length).toBe(2);
+    expect(playerCards[1].length).toBe(2);
 
-    // Player 0 folds
-    await fold(players[0], gameAccounts);
+    // Player 1 (small blind) is first to act in 2-player game
+    // Player 1 folds - game should end immediately
+    await fold(players[1], gameAccounts);
 
-    // Game should end - only player 1 remaining
-    const state = await fetchGameState(gameAccounts.gameState);
+    // Game should end - only player 0 remaining
+    state = await fetchGameState(gameAccounts.gameState);
     expect(state.texasState).toBe(TexasHoldEmState.ClaimPot);
   });
 });
@@ -510,9 +524,19 @@ describe('Texas Hold\'em - Early Fold', () => {
 describe('Texas Hold\'em - Betting Actions', () => {
   let gameAccounts: GameAccounts;
   let players: PlayerData[];
+  let startingPlayerIndex: number;
+
+  beforeAll(async () => {
+    await startValidator();
+  }, 60000);
+
+  afterAll(async () => {
+    await stopValidator();
+  }, 10000);
 
   it('should allow raise and re-raise', async () => {
-    const setup = await setupCompleteGame(
+    // Setup game with full shuffling phase completed (3 players)
+    const setup = await setupGameReadyForBetting(
       3,
       getTokenAmount(10),
       getTokenAmount(100),
@@ -521,19 +545,37 @@ describe('Texas Hold\'em - Betting Actions', () => {
 
     players = setup.players;
     gameAccounts = setup.gameAccounts;
+    startingPlayerIndex = setup.startingPlayerIndex;
 
-    // Place blinds
+    // Verify game is in Drawing phase
+    let state = await fetchGameState(gameAccounts.gameState);
+    expect(state.gamePhase).toBe(GamePhase.Drawing);
+
+    // Place blinds (dealer is index 0)
+    // Small blind: player 1
+    // Big blind: player 2
     await placeBlind(players[1], gameAccounts, getTokenAmount(10));
     await placeBlind(players[2], gameAccounts, getTokenAmount(20));
 
-    // Player 0 raises
+    // Draw hole cards for all players
+    const playerCards = await drawAndRevealCards(players, gameAccounts, startingPlayerIndex);
+    for (let i = 0; i < 3; i++) {
+      expect(playerCards[i].length).toBe(2);
+    }
+
+    // Pre-flop betting: action starts with player after big blind
+    // Player 0 (UTG) raises to 40
     await bet(players[0], gameAccounts, getTokenAmount(40));
 
-    // Player 1 re-raises
+    // Player 1 (SB) re-raises by betting 80 more
+    // Since SB already has 10 in, their total bet becomes 90
     await bet(players[1], gameAccounts, getTokenAmount(80));
 
-    // Verify pot
-    const state = await fetchGameState(gameAccounts.gameState);
-    expect(state.currentCallAmount).toBe(getTokenAmount(80));
+    // Verify current call amount is 90 (SB's 10 + re-raise of 80)
+    state = await fetchGameState(gameAccounts.gameState);
+    expect(state.currentCallAmount).toBe(getTokenAmount(90));
+
+    // Verify pot includes SB(10) + BB(20) + UTG(40) + SB re-raise(80 more) = 150
+    expect(state.pot).toBeGreaterThanOrEqual(getTokenAmount(150));
   });
 });

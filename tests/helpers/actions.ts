@@ -1125,7 +1125,7 @@ export async function slash(
       { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
     ],
     programId,
-    data: buildInstruction(Instruction.Leave), // Note: Slash might be a different instruction number
+    data: buildInstruction(Instruction.Slash),
   });
 
   const tx = new Transaction().add(ix);

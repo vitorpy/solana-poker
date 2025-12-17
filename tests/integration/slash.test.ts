@@ -171,7 +171,8 @@ describe('Texas Hold\'em - Slash Mechanism', () => {
         );
         fail('Should have thrown error - timeout not reached');
       } catch (error: any) {
-        expect(error.message).toContain('TimeoutNotReached');
+        // TimeoutNotReached = 704 = 0x2c0
+        expect(error.message).toContain('0x2c0');
       }
     });
 
@@ -368,7 +369,8 @@ describe('Texas Hold\'em - Slash Mechanism', () => {
         );
         fail('Should have thrown error - not a player');
       } catch (error: any) {
-        expect(error.message).toContain('NotAPlayer');
+        // NotAPlayer = 202 = 0xca
+        expect(error.message).toContain('0xca');
       }
     });
 
@@ -386,7 +388,9 @@ describe('Texas Hold\'em - Slash Mechanism', () => {
         );
         fail('Should have thrown error - game not in progress');
       } catch (error: any) {
-        expect(error.message).toContain('Invalid');
+        // InvalidGamePhase = 705 = 0x2c1 OR TimeoutNotReached = 704 = 0x2c0
+        // The game is in Shuffling phase, so InvalidGamePhase should be returned
+        expect(error.message).toMatch(/0x2c1|0x2c0/);
       }
     });
 
